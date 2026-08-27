@@ -1,0 +1,28 @@
+# Eunoia settings. Delete any line to keep the default.
+
+host = "http://localhost:11434"
+
+# readonly | confirm | auto
+mode = "confirm"
+
+# Keep the offline code graph current on start, so the agent can ask about
+# structure instead of re-reading files. AST only - no model, no network.
+graph = true
+
+# Context window. Ollama silently defaults to 2048 and truncates anything
+# longer - taking the system prompt with it - so Eunoia always sends this.
+# Raise it if you have headroom; lower it if the model is swapping to disk.
+num_ctx = 16384
+
+[models]
+# `agent` is the tool-using mode. qwen beat llama3.1:8b 6/6 to 4/6 on tool
+# choice and code-reading accuracy, so it is the default despite needing
+# Eunoia's fallback tool-call parser.
+agent    = "qwen2.5-coder:7b"
+# The rest are plain chat personas reusing your aicli profiles.
+debug    = "aicli-debug"
+test     = "aicli-test"
+frontend = "aicli-frontend"
+backend  = "aicli-backend"
+codegen  = "aicli-codegen"
+ask      = "aicli-qna"

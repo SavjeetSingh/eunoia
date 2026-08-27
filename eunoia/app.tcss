@@ -1,0 +1,69 @@
+/* Eunoia — iridescent dark */
+
+Screen {
+    background: #0B0D12;
+    color: #C8CEDA;
+    layers: base overlay;
+}
+
+#body {
+    height: 1fr;
+    scrollbar-size-vertical: 1;
+    scrollbar-color: #2A3142;
+    scrollbar-color-hover: #8B5CF6;
+    scrollbar-background: #0B0D12;
+}
+
+#composer {
+    height: auto;
+    padding: 0 2 1 2;
+    background: #0B0D12;
+}
+
+#rule {
+    height: 1;
+    padding: 0 2;
+}
+
+Input {
+    background: #12151D;
+    color: #E4E8F0;
+    border: round #232A38;
+    padding: 0 1;
+}
+
+Input:focus {
+    border: round #8B5CF6;
+}
+
+Input>.input--placeholder {
+    color: #3A4152;
+}
+
+#statusbar {
+    height: 1;
+    padding: 0 2;
+    background: #0B0D12;
+    color: #5B6478;
+}
+
+#hint {
+    height: auto;
+    padding: 0 2;
+    color: #3A4152;
+}
+
+Footer {
+    background: #0E111A;
+    color: #5B6478;
+}
+
+Footer > .footer--key {
+    background: #1A1F2B;
+    color: #A78BFA;
+}
+
+Toast {
+    background: #12151D;
+    border: round #8B5CF6;
+}

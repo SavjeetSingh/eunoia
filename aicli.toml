@@ -1,0 +1,11 @@
+# Override the defaults here. Delete any line to keep the default.
+host = "http://localhost:11434"
+fast_model = "qwen2.5-coder:3b"
+
+[tasks]
+debug    = "aicli-debug"
+test     = "aicli-test"
+frontend = "aicli-frontend"
+backend  = "aicli-backend"
+codegen  = "aicli-codegen"
+qna      = "aicli-qna"
