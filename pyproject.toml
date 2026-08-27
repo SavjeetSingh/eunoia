@@ -3,6 +3,8 @@ name = "aicli"
 version = "0.1.0"
 description = "Run small local AI models for coding tasks via Ollama."
 requires-python = ">=3.11"
+license = "MIT"
+license-files = ["LICENSE"]
 dependencies = [
     "typer>=0.12",
     "rich>=13.7",

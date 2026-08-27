@@ -176,3 +176,9 @@ Flags: `-f/--file` (repeatable), `--fast` (3B model), `--md` (render Markdown),
 ## Configure
 
 Edit `aicli.toml` to remap tasks to other models or point at a remote Ollama host.
+
+---
+
+## License
+
+MIT — see [LICENSE](LICENSE).
