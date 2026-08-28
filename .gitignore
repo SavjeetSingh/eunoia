@@ -9,3 +9,8 @@ graphify-out/
 
 # Session history, checkpoints and undo state — local to each machine.
 .eunoia/
+
+# API keys. Never commit these.
+.env
+*.env
+!.env.example

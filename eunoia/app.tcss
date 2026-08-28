@@ -1,23 +1,26 @@
-/* Eunoia — iridescent dark */
+/* Eunoia.
+   Colours come from the registered theme (see palette.py), never literals,
+   so switching the theme actually repaints the app. */
 
 Screen {
-    background: #0B0D12;
-    color: #C8CEDA;
+    background: $background;
+    color: $foreground;
     layers: base overlay;
 }
 
 #body {
     height: 1fr;
     scrollbar-size-vertical: 1;
-    scrollbar-color: #2A3142;
-    scrollbar-color-hover: #8B5CF6;
-    scrollbar-background: #0B0D12;
+    scrollbar-color: $scrollbar;
+    scrollbar-color-hover: $scrollbar-hover;
+    scrollbar-color-active: $scrollbar-active;
+    scrollbar-background: $scrollbar-background;
 }
 
 #composer {
     height: auto;
     padding: 0 2 1 2;
-    background: #0B0D12;
+    background: $background;
 }
 
 #rule {
@@ -26,44 +29,44 @@ Screen {
 }
 
 Input {
-    background: #12151D;
-    color: #E4E8F0;
-    border: round #232A38;
+    background: $surface;
+    color: $text;
+    border: round $border;
     padding: 0 1;
 }
 
 Input:focus {
-    border: round #8B5CF6;
+    border: round $primary;
 }
 
-Input>.input--placeholder {
-    color: #3A4152;
+Input > .input--placeholder {
+    color: $text-disabled;
 }
 
 #statusbar {
     height: 1;
     padding: 0 2;
-    background: #0B0D12;
-    color: #5B6478;
+    background: $background;
+    color: $text-muted;
 }
 
 #hint {
     height: auto;
     padding: 0 2;
-    color: #3A4152;
+    color: $text-disabled;
 }
 
 Footer {
-    background: #0E111A;
-    color: #5B6478;
+    background: $footer-background;
+    color: $text-muted;
 }
 
 Footer > .footer--key {
-    background: #1A1F2B;
-    color: #A78BFA;
+    background: $panel;
+    color: $footer-key-foreground;
 }
 
 Toast {
-    background: #12151D;
-    border: round #8B5CF6;
+    background: $surface;
+    border: round $primary;
 }

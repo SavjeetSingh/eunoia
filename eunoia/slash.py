@@ -16,8 +16,14 @@ class Command:
 COMMANDS: dict[str, str] = {
     "help": "Show this list",
     "mode": "Switch permission mode: /mode readonly|confirm|auto",
-    "model": "Switch persona/model: /model agent|debug|test|frontend|backend|codegen|ask",
+    "model": "Open the model picker, or /model <persona|provider:model> directly",
     "tools": "List the tools Eunoia can use right now",
+    "providers": "Show every model provider and whether its key is set",
+    "keys": "Show which API keys are loaded, and from where",
+    "tuning": "Show the tuning profile in use for the current model",
+    "theme": "Switch the colour theme: /theme dark|light",
+    "voice": "Voice: /voice on|off|in|out, or /voice voice <name> to change it",
+    "models": "List models a provider offers: /models openai",
     "diff": "Show the working-tree diff",
     "status": "Show git status",
     "commit": "Draft a commit message from the staged diff and commit it",
@@ -98,6 +104,7 @@ def help_text() -> str:
         + "\n\nmodes    " + " · ".join(MODES)
         + "\npersonas " + " · ".join(PERSONAS)
         + "\n\n  @path/to/file    pull a file in (tab completes)"
+        + "\n  ctrl+o           model picker   ·   ctrl+g  talk"
         + "\n  ctrl+z           undo the last file change"
         + "\n  ctrl+l           clear   ·   ctrl+r  mode   ·   ctrl+c  quit"
     )

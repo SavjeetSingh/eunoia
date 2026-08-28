@@ -6,7 +6,7 @@ from rich.markdown import Markdown
 from rich.text import Text
 from textual.widgets import Static
 
-from ..config import DIM
+from ..palette import P
 from ..theme import gradient_text
 from ..tools import REGISTRY
 
@@ -21,8 +21,8 @@ class UserMessage(Static):
         self.text = text
 
     def render(self) -> Group:
-        head = Text("▍ you", style="#7C8698 bold")
-        body = Text(self.text, style="#E4E8F0")
+        head = Text("▍ you", style=f"{P.dim} bold")
+        body = Text(self.text, style=f"{P.ink_loud}")
         return Group(head, body)
 
 
@@ -71,11 +71,11 @@ class AgentMessage(Static):
     def render(self) -> Group:
         head = Text()
         head.append_text(gradient_text("◆ eunoia", offset=0 if self.final else self._pulse, bold=True))
-        head.append(f"   {self.model}", style="#3A4152")
+        head.append(f"   {self.model}", style=f"{P.faint}")
 
         if not self.buffer.strip():
             return Group(head)
-        body = Markdown(self.buffer) if self.final else Text(self.buffer, style="#C8CEDA")
+        body = Markdown(self.buffer) if self.final else Text(self.buffer, style=f"{P.ink}")
         return Group(head, body)
 
 
@@ -112,26 +112,26 @@ class ToolCard(Static):
 
     def render(self) -> Group:
         if self.result is None:
-            glyph, colour = "◌", "#8B5CF6"
+            glyph, colour = "◌", f"{P.violet}"
         elif self.declined:
-            glyph, colour = "⊘", "#F59E0B"
+            glyph, colour = "⊘", f"{P.amber}"
         elif self.ok:
-            glyph, colour = "●", "#5EEAD4"
+            glyph, colour = "●", f"{P.teal}"
         else:
-            glyph, colour = "▲", "#F87171"
+            glyph, colour = "▲", f"{P.rose}"
 
         line = Text()
         line.append(f"{glyph} ", style=colour + " bold")
-        line.append(self._signature(), style="#8892A6")
+        line.append(self._signature(), style=f"{P.dim}")
         rows = [line]
 
         if self.result:
             preview = self.result.strip().splitlines()
             head = preview[:8]
             for ln in head:
-                rows.append(Text("    " + ln[:160], style="#525C70"))
+                rows.append(Text("    " + ln[:160], style=f"{P.dim}"))
             if len(preview) > 8:
-                rows.append(Text(f"    … {len(preview) - 8} more lines", style="#3A4152"))
+                rows.append(Text(f"    … {len(preview) - 8} more lines", style=f"{P.faint}"))
         return Group(*rows)
 
 
@@ -148,6 +148,6 @@ class SystemNote(Static):
         self.tone = tone
 
     def render(self) -> Text:
-        colour = {"info": DIM, "warn": "#F59E0B", "error": "#F87171",
-                  "good": "#5EEAD4"}.get(self.tone, DIM)
+        colour = {"info": P.dim, "warn": P.amber, "error": P.rose,
+                  "good": P.teal}.get(self.tone, P.dim)
         return Text(f"  {self.text}", style=colour)

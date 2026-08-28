@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from rich.text import Text
 
-from .config import GRADIENT
+from .palette import P
 
 
 def _hex_to_rgb(h: str) -> tuple[int, int, int]:
@@ -15,9 +15,15 @@ def _rgb_to_hex(c: tuple[float, float, float]) -> str:
     return "#%02X%02X%02X" % tuple(max(0, min(255, int(round(v)))) for v in c)
 
 
+def GRADIENT_now() -> list[str]:
+    """The active gradient. A module-level constant would freeze
+    at import and stop following theme changes."""
+    return P.gradient
+
+
 def sample(t: float, stops: list[str] | None = None) -> str:
     """Colour at position t in [0,1] along the gradient."""
-    stops = stops or GRADIENT
+    stops = stops or P.gradient
     if t <= 0:
         return stops[0]
     if t >= 1:
@@ -53,9 +59,9 @@ def dim_ramp(s: str, lit: int, width: int = 3) -> Text:
     for i, ch in enumerate(s):
         d = abs(i - lit)
         if d == 0:
-            out.append(ch, style=GRADIENT[2] + " bold")
+            out.append(ch, style=P.gradient[2] + " bold")
         elif d <= width:
             out.append(ch, style=sample(0.5 + d / (width * 4)))
         else:
-            out.append(ch, style="#3A4152")
+            out.append(ch, style=P.faint)
     return out

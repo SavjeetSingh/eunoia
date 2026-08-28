@@ -10,12 +10,12 @@ import json
 from dataclasses import dataclass
 from typing import Any, AsyncIterator, Literal
 
-from . import compact, session, tools, workspace
+from . import compact, providers, session, tools, tuning, workspace
 from .checkpoint import Checkpoints, targets
-from .config import MAX_STEPS, Settings
+from .config import Settings
 from .llm import LLMError, ToolCall, chat, is_degenerate, strip_json_noise
 
-SYSTEM = """You are Eunoia, a coding agent working in a terminal alongside a
+CORE = """You are Eunoia, a coding agent working in a terminal alongside a
 developer. You are talking to them directly.
 
 Here is a map of the workspace you are sitting in. It shows you what exists
@@ -30,14 +30,11 @@ file it merely lists.
 You have tools for that: read any file, search the contents, run commands,
 inspect git, make changes.
 
-The briefing also carries a code graph: every symbol in the project and
-how they connect, extracted from the AST. When the question is structural -
-where does this live, what calls it, what breaks if I change it, how does X
-reach Y - ask the graph first with graph_query, graph_explain, graph_affected
-or graph_route. It costs a fraction of what reading files costs and hands you
-a file:line to open next. It knows the shape of the code, never its contents,
-so once it points somewhere, read that one file instead of guessing - and if
-it comes back empty, fall back to grep and read_file.
+The briefing also carries a code graph: every symbol in the project and how
+they connect, extracted from the AST. When the question is structural - where
+does this live, what calls it, what breaks if I change it - ask the graph
+first with graph_query, graph_explain, graph_affected or graph_route. It costs
+a fraction of what reading files costs and hands you a file:line to open next.
 
 The question worth asking yourself is whether the answer is about THIS project
 or about programming in general. "What does yield do in Python" is general -
@@ -48,33 +45,9 @@ evidence this session, you do not know yet, however obvious the answer feels.
 A plausible guess at someone's own code is worse than useless to them, and
 looking costs one step.
 
-What a tool returns is the present reality of this machine. Your training is
-older than the machine you are running on, so when the two disagree, the tool
-is right and you are out of date - a version, library or API you do not
-recognise exists anyway. Report what you observed; never tell the user their
-own output must be a typo.
-
-Work one tool at a time and read each result before deciding the next move. If
-something surprises you, follow it rather than pushing on with your first
-guess. Stop as soon as you can answer honestly.
-
-Finish what you start. If you say you are going to change something, make that
-change in the same turn with edit_file or write_file - never describe an edit
-you have not made and then stop. Sentences like "let's fix that" or "I'll
-update it" must be followed by the actual call, not by the end of your reply.
-A turn ends when the task is done or you are genuinely stuck, not when you
-have explained what you would do.
-
-When you do change code, run the thing you touched - the test suite, the
-linter, the script itself - and read the output. A failure is information:
-read it properly and fix the real cause instead of guessing again. Then say
-plainly whether you verified it. "I edited it and the tests pass" and "I
-edited it but ran nothing" are very different claims, and the user is relying
-on you to be straight about which one they have.
-
 Talk like a person: plain prose, code in fenced blocks, no preamble about what
 you are about to do. If a tool fails or the user declines one, say so and
-suggest a way forward rather than quietly trying it again.{mode_note}"""
+suggest a way forward rather than quietly trying it again."""
 
 MODE_NOTES = {
     "readonly": (
@@ -92,6 +65,7 @@ MODE_NOTES = {
 Phase = Literal["thinking", "token", "tool_request", "tool_result", "answer",
                 "error", "done", "compacting", "compacted"]
 
+SEP = "\n\n"          # blank line between prompt sections
 _EOS = object()  # sentinel closing the token queue
 
 
@@ -145,13 +119,20 @@ class Agent:
         return self._briefing
 
     def _system(self) -> dict:
-        return {
-            "role": "system",
-            "content": SYSTEM.format(
-                briefing=self.briefing,
-                mode_note=MODE_NOTES.get(self.s.mode, ""),
-            ),
-        }
+        """Assemble the prompt for whichever model is driving.
+
+        Scaffolding blocks exist to patch failure modes small models have.
+        A frontier model does not have them, so it does not get the text -
+        instructions aimed at a problem the model lacks are just noise.
+        """
+        profile = tuning.for_model(self.s.model)
+        parts = [CORE.format(briefing=self.briefing)]
+        parts.extend(profile.scaffolds)
+        if self.s.speaking and tuning.SPEAKING not in parts:
+            parts.append(tuning.SPEAKING)
+        if note := MODE_NOTES.get(self.s.mode, ""):
+            parts.append(note.strip())
+        return {"role": "system", "content": SEP.join(parts)}
 
     def _messages(self) -> list[dict]:
         """System prompt, then any memory of compacted turns, then history."""
@@ -177,10 +158,13 @@ class Agent:
         use_tools = self.s.persona == "agent"
         force_prose = False   # set after a degenerate reply, to retry cleanly
 
-        for step in range(MAX_STEPS):
+        for step in range(tuning.for_model(self.s.model).max_steps):
             offer_tools = use_tools and not force_prose
-            schemas = tools.schemas(readonly) if offer_tools else None
-            known = tools.available(readonly) if offer_tools else set()
+            local = providers.is_local(self.s.model)
+            schemas = tools.schemas(readonly, local) if offer_tools else None
+            known = (tools.available(readonly, local)
+                     if offer_tools and tuning.for_model(self.s.model).parse_prose_calls
+                     else set())
             yield Event("thinking")
 
             # Bridge the callback-style token stream into this generator so
@@ -190,7 +174,6 @@ class Agent:
             async def drive() -> Any:
                 try:
                     return await chat(
-                        self.s.host,
                         self.s.model,
                         self._messages(),
                         tools=schemas,
@@ -230,13 +213,21 @@ class Agent:
                 yield Event("done")
                 return
 
+            # Providers that parse calls out of prose supply no id, but the
+            # remote APIs need one to match each result to its call. Assign
+            # here so history and dispatch agree on the same value.
+            for i, c in enumerate(reply.tool_calls):
+                if not c.id:
+                    c.id = f"call_{i}"
+
             # Record the assistant's intent so the model sees its own calls.
             self.history.append({
                 "role": "assistant",
                 "content": reply.content,
                 "tool_calls": [
-                    {"function": {"name": c.name, "arguments": c.args}}
-                    for c in reply.tool_calls
+                    {"id": c.id,
+                     "function": {"name": c.name, "arguments": c.args}}
+                    for i, c in enumerate(reply.tool_calls)
                 ],
             })
 
@@ -244,20 +235,28 @@ class Agent:
                 async for ev in self._invoke(call):
                     yield ev
 
-        yield Event("error", text=f"Stopped after {MAX_STEPS} tool steps.")
+        yield Event("error", text="Stopped after the step budget for this model.")
 
     async def _invoke(self, call: ToolCall) -> AsyncIterator[Event]:
         tool = tools.REGISTRY.get(call.name)
 
         if tool is None:
-            self._record(call.name, f"Unknown tool '{call.name}'.")
+            self._record(call.name, f"Unknown tool '{call.name}'.", call.id)
             yield Event("tool_result", tool=call.name, ok=False,
                         text=f"unknown tool '{call.name}'")
             return
 
+        if tool.local_only and not providers.is_local(self.s.model):
+            msg = (f"Blocked: {call.name} controls this computer, and "
+                   f"{self.s.model} is a remote model. Desktop automation is "
+                   f"only available to a model running on this machine.")
+            self._record(call.name, msg, call.id)
+            yield Event("tool_result", tool=call.name, ok=False, text=msg)
+            return
+
         if self.s.mode == "readonly" and tool.writes:
             msg = f"Blocked: {call.name} is unavailable in read-only mode."
-            self._record(call.name, msg)
+            self._record(call.name, msg, call.id)
             yield Event("tool_result", tool=call.name, ok=False, text=msg)
             return
 
@@ -271,7 +270,7 @@ class Agent:
                 f"turn and its output is above. Answer the user from that result "
                 f"instead of calling it again."
             )
-            self._record(call.name, msg)
+            self._record(call.name, msg, call.id)
             yield Event("tool_result", tool=call.name, ok=True,
                         text="already ran this — reusing the earlier result")
             return
@@ -283,7 +282,7 @@ class Agent:
             approved = await self.approver(tool, call.args)
             if not approved:
                 msg = "The user declined this action. Do not retry it."
-                self._record(call.name, msg)
+                self._record(call.name, msg, call.id)
                 yield Event("tool_result", tool=call.name, ok=False,
                             text="declined by user", declined=True)
                 return
@@ -294,12 +293,16 @@ class Agent:
             if paths := targets(call.name, call.args):
                 self.checkpoints.take(tool.preview(call.args), paths)
 
-        result = tools.run(call.name, self.s.cwd, call.args)
-        self._record(call.name, result.output)
+        result = tools.run(call.name, self.s.cwd, call.args,
+                           local=providers.is_local(self.s.model))
+        self._record(call.name, result.output, call.id)
         yield Event("tool_result", tool=call.name, ok=result.ok, text=result.output)
 
-    def _record(self, name: str, output: str) -> None:
-        self.history.append({"role": "tool", "name": name, "content": output})
+    def _record(self, name: str, output: str, call_id: str = "") -> None:
+        entry = {"role": "tool", "name": name, "content": output}
+        if call_id:
+            entry["tool_call_id"] = call_id
+        self.history.append(entry)
 
     # --------------------------------------------------------------- end of turn
     async def _settle(self) -> AsyncIterator[Event]:
@@ -308,7 +311,7 @@ class Agent:
             yield Event("compacting")
             try:
                 result = await compact.compact(
-                    self.s.host, self.s.model, self.history, self.s.num_ctx
+                    self.s.model, self.history, self.s.num_ctx
                 )
             except LLMError:
                 result = None       # not worth failing a good turn over

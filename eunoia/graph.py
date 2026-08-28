@@ -125,3 +125,24 @@ def digest(root: Path) -> str:
         ))
 
     return "\n".join(lines)
+
+
+def symbol_names(root: Path) -> list[str]:
+    """Every symbol label in the graph, longest first.
+
+    Used to repair dictated speech: "tool card" only becomes "ToolCard" if we
+    know ToolCard is a real symbol in this project.
+    """
+    data = _load(root)
+    if not data:
+        return []
+    names = set()
+    for n in data.get("nodes", []):
+        if not isinstance(n, dict):
+            continue
+        label = str(n.get("label") or "").strip()
+        # Node labels can carry a docstring summary rather than a name; only
+        # real identifiers are useful for matching dictated speech.
+        if label.isidentifier() and 3 < len(label) <= 40:
+            names.add(label)
+    return sorted(names, key=len, reverse=True)

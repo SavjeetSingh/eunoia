@@ -8,6 +8,7 @@ from rich.console import Group
 from rich.text import Text
 from textual.widgets import Static
 
+from ..palette import P
 from ..theme import gradient_text
 
 LOGO = [
@@ -60,10 +61,10 @@ class Banner(Static):
             )
 
         if self._resolve >= 1.0:
-            tag = Text(TAGLINE, style="#5B6478 italic")
+            tag = Text(TAGLINE, style=f"{P.dim} italic")
         else:
             n = int(len(TAGLINE) * self._resolve)
-            tag = Text(TAGLINE[:n], style="#5B6478 italic")
+            tag = Text(TAGLINE[:n], style=f"{P.dim} italic")
         rows.append(Text())
         rows.append(Align.center(tag))
         return Group(*rows)

@@ -12,17 +12,22 @@ from textual.containers import VerticalScroll
 from textual.widgets import Footer, Input, Static
 from textual.worker import Worker
 
+from . import palette
+from .palette import P
 from . import graph, session, slash, tools
 from .agent import Agent
 from .complete import Completer
-from .config import GRADIENT, MODE_LABELS, MODES, PERSONAS, Settings, load
-from .llm import LLMError, check_host, preload
+from . import voice as voicemod
+from .config import MODE_LABELS, MODES, PERSONAS, Settings, load
+from . import providers
+from .llm import LLMError, check_host, list_models, preload
 from .theme import gradient_text
 from .tools.base import Tool
 from .widgets import (
     AgentMessage,
     ApprovalScreen,
     Banner,
+    ModelPicker,
     SystemNote,
     Thinking,
     ToolCard,
@@ -49,22 +54,26 @@ class StatusBar(Static):
         self.refresh()
 
     def render(self) -> Text:
-        mode_colour = {"readonly": "#5EEAD4", "confirm": "#A78BFA", "auto": "#F59E0B"}
+        mode_colour = {"readonly": f"{P.teal}", "confirm": f"{P.violet}", "auto": f"{P.amber}"}
         t = Text()
-        t.append("▏", style=GRADIENT[2])
-        t.append(f" {self.s.cwd.name} ", style="#5B6478")
-        t.append("·", style="#2A3142")
+        t.append("▏", style=P.gradient[2])
+        t.append(f" {self.s.cwd.name} ", style=f"{P.dim}")
+        t.append("·", style=f"{P.line}")
         t.append(f" {MODE_LABELS[self.s.mode]} ", style=mode_colour[self.s.mode])
-        t.append("·", style="#2A3142")
-        t.append(f" {self.s.persona} ", style="#7C8698")
-        t.append("·", style="#2A3142")
-        t.append(f" {self.s.model}", style="#3A4152")
+        t.append("·", style=f"{P.line}")
+        t.append(f" {self.s.persona} ", style=f"{P.dim}")
+        t.append("·", style=f"{P.line}")
+        t.append(f" {providers.describe(self.s.model)}", style=f"{P.faint}")
+        if providers.is_local(self.s.model):
+            t.append("  local", style=f"{P.teal}")
+        else:
+            t.append("  remote", style=f"{P.amber}")
 
         used = getattr(self.agent, "last_tokens", 0)
         if used:
             frac = used / max(self.s.num_ctx, 1)
-            colour = "#F87171" if frac > 0.9 else "#F59E0B" if frac > 0.7 else "#3A4152"
-            t.append("  ", style="#2A3142")
+            colour = f"{P.rose}" if frac > 0.9 else f"{P.amber}" if frac > 0.7 else f"{P.faint}"
+            t.append("  ", style=f"{P.line}")
             t.append(f"ctx {used}/{self.s.num_ctx}", style=colour)
         return t
 
@@ -98,6 +107,8 @@ class Eunoia(App[None]):
         Binding("ctrl+r", "cycle_mode", "mode"),
         Binding("ctrl+t", "show_tools", "tools"),
         Binding("ctrl+z", "undo", "undo"),
+        Binding("ctrl+g", "talk", "talk"),
+        Binding("ctrl+o", "pick_model", "model"),
         Binding("tab", "complete", "complete", show=False, priority=True),
         Binding("escape", "interrupt", "stop", show=False),
     ]
@@ -111,6 +122,18 @@ class Eunoia(App[None]):
         self._turn: Worker | None = None
         self.completer = Completer(self.settings.cwd)
         self._picks: list[str] = []   # current @completion candidates
+        self.voice_in = False
+        self.voice_out = False
+        self._listener = None
+        self._speaker = None
+        self._vocab = None
+
+        # Themes must exist before the stylesheet is parsed, so they are
+        # registered here rather than in on_mount.
+        for name in ("dark", "light"):
+            self.register_theme(palette.textual_theme(palette.PALETTES[name]))
+        palette.use(self.settings.theme or "dark")
+        self.theme = palette.P.name
 
     # ------------------------------------------------------------------ layout
     def compose(self) -> ComposeResult:
@@ -125,14 +148,21 @@ class Eunoia(App[None]):
         yield Footer()
 
     def on_mount(self) -> None:
+        self._apply_theme((self.settings.theme or "dark"), announce=False)
         self.query_one(Input).focus()
         try:
-            check_host(self.settings.host)
+            check_host(self.settings.model)
         except LLMError as e:
             self._note(str(e), "error")
         self._note(f"working in {self.settings.cwd}", "info")
         self._refresh_graph()
         self._warm_up()
+
+        # enabled: true/"out" speaks, "in" listens, "on" does both. Listening
+        # loads a speech model, so it is not implied by wanting it to talk.
+        want = (self.settings.voice or {}).get("enabled")
+        if want:
+            self._set_voice("out" if want is True else str(want).lower())
 
         if recent := session.listing(self.settings.cwd, limit=1):
             s = recent[0]
@@ -141,7 +171,7 @@ class Eunoia(App[None]):
 
     @work(exclusive=False)
     async def _warm_up(self) -> None:
-        await preload(self.settings.host, self.settings.model, self.settings.num_ctx)
+        await preload(self.settings.model, self.settings.num_ctx)
 
     # ------------------------------------------------------------------ helpers
     @property
@@ -176,17 +206,17 @@ class Eunoia(App[None]):
         if pending is not None:
             self._picks = self.completer.matches(pending)
             if self._picks:
-                t = Text("  ", style="#3A4152")
-                t.append(self._picks[0], style="#5EEAD4")
+                t = Text("  ", style=f"{P.faint}")
+                t.append(self._picks[0], style=f"{P.teal}")
                 for rel in self._picks[1:5]:
-                    t.append("   " + rel, style="#3A4152")
-                t.append("    tab", style="#2A3142")
+                    t.append("   " + rel, style=f"{P.faint}")
+                t.append("    tab", style=f"{P.line}")
                 hint.update(t)
             else:
-                hint.update(Text(f"  no file matches @{pending}", style="#3A4152"))
+                hint.update(Text(f"  no file matches @{pending}", style=f"{P.faint}"))
         elif value.startswith("/"):
             matches = slash.suggestions(value.split(" ")[0])
-            hint.update(Text("  " + "  ".join(matches[:8]), style="#3A4152"))
+            hint.update(Text("  " + "  ".join(matches[:8]), style=f"{P.faint}"))
         else:
             hint.update("")
 
@@ -241,6 +271,18 @@ class Eunoia(App[None]):
             self._resume(arg or None)
         elif cmd == "compact":
             self._compact_now()
+        elif cmd == "providers":
+            self._show_providers()
+        elif cmd == "keys":
+            self._show_keys()
+        elif cmd == "tuning":
+            self._show_tuning()
+        elif cmd == "theme":
+            self._apply_theme(arg)
+        elif cmd == "voice":
+            self._set_voice(arg)
+        elif cmd == "models":
+            self._list_remote_models(arg or self.settings.model)
         elif cmd in slash.PROMPTS:
             self._mount(UserMessage(f"/{cmd} {arg}".strip()))
             self._start_turn(slash.PROMPTS[cmd] + (f"\n\nExtra instruction: {arg}" if arg else ""),
@@ -257,13 +299,63 @@ class Eunoia(App[None]):
         self._note(f"mode → {MODE_LABELS[arg]}", "good")
 
     def _set_persona(self, arg: str) -> None:
-        if arg not in PERSONAS:
-            self._note(f"persona must be one of: {', '.join(PERSONAS)}", "warn")
+        """/model takes either a persona name or a full provider:model string."""
+        if not arg:
+            self.action_pick_model()      # bare /model opens the picker
             return
-        self.settings.persona = arg
+
+        if arg in PERSONAS:
+            self.settings.persona = arg
+            self.query_one(StatusBar).refresh()
+            note = "tools enabled" if arg == "agent" else "plain chat, no tools"
+            self._note(f"persona → {arg} ({self.settings.model}, {note})", "good")
+            self._warm_up()
+            return
+
+        # Treat it as a model string and point the current persona at it.
+        name, _model = providers.split(arg)
+        if name not in providers.known():
+            self._note(f"unknown provider '{name}'. known: "
+                       f"{', '.join(providers.known())}", "warn")
+            return
+        # Validate before committing, so the status bar never advertises a
+        # model that cannot answer.
+        try:
+            check_host(arg)
+        except LLMError as e:
+            self._note(f"staying on {self.settings.model}\n  {e}", "warn")
+            return
+        self.settings.models[self.settings.persona] = arg
         self.query_one(StatusBar).refresh()
-        note = "tools enabled" if arg == "agent" else "plain chat, no tools"
-        self._note(f"persona → {arg} ({self.settings.model}, {note})", "good")
+        self._note(f"{self.settings.persona} → {arg}", "good")
+        self._warm_up()
+
+    def _show_keys(self) -> None:
+        from . import env
+        self._note(env.report(self.settings.key_origin), "info")
+
+    def _show_providers(self) -> None:
+        rows = []
+        for name, label, ready in providers.available():
+            mark = "●" if ready else "○"
+            rows.append(f"  {mark} {name:<12} {label}")
+        self._note(
+            "providers\n" + "\n".join(rows)
+            + "\n\n  ● ready   ○ needs an API key in the environment"
+            + "\n  /model anthropic:claude-opus-5   to switch", "info")
+
+    @work(exclusive=True, thread=True)
+    def _list_remote_models(self, spec: str) -> None:
+        try:
+            names = list_models(spec)
+        except LLMError as e:
+            self.call_from_thread(self._note, str(e), "error")
+            return
+        head = names[:40]
+        body = "\n".join(f"  {n}" for n in head)
+        extra = f"\n  … and {len(names) - len(head)} more" if len(names) > len(head) else ""
+        self.call_from_thread(
+            self._note, f"{len(names)} model(s)\n{body}{extra}", "info")
 
     # ------------------------------------------------------------------ turns
     def _expand_mentions(self, text: str) -> str:
@@ -329,7 +421,12 @@ class Eunoia(App[None]):
                     if bubble is None:
                         bubble = AgentMessage(self.settings.model)
                         self._mount(bubble)
-                    bubble.complete(ev.text)
+                    # The screen gets the full answer; the speaker gets the
+                    # line the model composed to be said, not the document.
+                    shown, spoken = voicemod.split_spoken(ev.text)
+                    bubble.complete(shown)
+                    if self.voice_out and self._speaker is not None and spoken:
+                        self._speaker.say(spoken)
                     self.body.scroll_end(animate=False)
 
                 elif ev.phase == "compacting":
@@ -356,7 +453,9 @@ class Eunoia(App[None]):
         """Called by the agent before any mutating tool in confirm mode."""
         self.query_one(Thinking).stop()
         try:
-            return bool(await self.push_screen_wait(ApprovalScreen(tool, args)))
+            plan = tool.foresee(self.settings.cwd, args)
+            return bool(await self.push_screen_wait(
+                ApprovalScreen(tool, args, plan)))
         finally:
             if self._busy:
                 self.query_one(Thinking).start("working")
@@ -424,14 +523,33 @@ class Eunoia(App[None]):
 
     def action_show_tools(self) -> None:
         readonly = self.settings.mode == "readonly"
+        local = providers.is_local(self.settings.model)
         rows = []
         for name, t in tools.REGISTRY.items():
-            mark = "·" if not t.writes else ("✗" if readonly else "!")
-            rows.append(f"  {mark} {name:<13} {t.description[:70]}")
-        legend = "  · read   ! needs approval   ✗ blocked in read-only"
-        self._note("tools\n" + "\n".join(rows) + "\n" + legend, "info")
+            if t.local_only and not local:
+                mark = "⌂"
+            elif t.writes and readonly:
+                mark = "✗"
+            elif t.writes:
+                mark = "!"
+            else:
+                mark = "·"
+            rows.append(f"  {mark} {name:<15} {t.description[:64]}")
+        legend = ("  · read   ! needs approval   ✗ blocked in read-only\n"
+                  "  ⌂ this computer only — withheld from remote models")
+        head = f"tools   ({self.settings.model} is "
+        head += "local)" if local else "remote)"
+        self._note(head + "\n" + "\n".join(rows) + "\n" + legend, "info")
 
     # ------------------------------------------------------- undo & sessions
+    @work
+    async def action_pick_model(self) -> None:
+        """ctrl+o, or /model with no argument: choose from a list."""
+        chosen = await self.push_screen_wait(ModelPicker(self.settings.model))
+        if not chosen or chosen == self.settings.model:
+            return
+        self._set_persona(chosen)
+
     def action_undo(self) -> None:
         result = self.agent.checkpoints.undo()
         if result is None:
@@ -494,8 +612,7 @@ class Eunoia(App[None]):
         self._set_busy(True, "compacting")
         try:
             result = await _compact.compact(
-                self.settings.host, self.settings.model,
-                self.agent.history, self.settings.num_ctx,
+                self.settings.model, self.agent.history, self.settings.num_ctx,
             )
             if result is None:
                 self._note("not enough history to compact", "info")
@@ -507,6 +624,204 @@ class Eunoia(App[None]):
             self._note(str(e), "error")
         finally:
             self._set_busy(False)
+
+    # ------------------------------------------------------------------ voice
+    def _set_voice(self, arg: str) -> None:
+        arg = (arg or "").lower().strip()
+        ok, why = voicemod.available()
+
+        if arg in ("", "status"):
+            state = (f"listening {'on' if self.voice_in else 'off'}, "
+                     f"speaking {'on' if self.voice_out else 'off'}")
+            extra = "" if ok else f"\n  {why}"
+            self._note(f"voice: {state}\n  /voice on|off|in|out   ·   ctrl+g to "
+                       f"talk{extra}", "info")
+            return
+
+        # Listing must be checked before the "voice <name>" prefix, or
+        # /voice voices reads its own suffix as a voice called "s".
+        if arg in ("voices", "list"):
+            self._pick_tts_voice("")
+            return
+        if arg.startswith("voice "):
+            self._pick_tts_voice(arg[6:].strip())
+            return
+        if arg == "voice":
+            self._pick_tts_voice("")
+            return
+
+        if arg in ("off", "none"):
+            self.voice_in = self.voice_out = False
+            self.settings.speaking = False   # drop the spoken-line scaffold
+            if self._speaker is not None:
+                self._speaker.silence()
+            self._note("voice off", "good")
+            return
+
+        if not ok:
+            self._note(f"voice unavailable — {why}", "error")
+            return
+
+        if arg in ("on", "both"):
+            self.voice_in = self.voice_out = True
+        elif arg in ("in", "listen", "mic"):
+            self.voice_in = True
+        elif arg in ("out", "speak", "tts"):
+            self.voice_out = True
+        else:
+            self._note("usage: /voice on|off|in|out", "warn")
+            return
+
+        cfg = self.settings.voice or {}
+        self.settings.speaking = self.voice_out
+        if self.voice_out and self._speaker is None:
+            if not voicemod.Speaker.usable():
+                self.voice_out = False
+                self._note("no text-to-speech engine (pip install pyttsx3)", "warn")
+            else:
+                self._ensure_speaker()
+        if self.voice_in and self._listener is None:
+            self._listener = voicemod.Listener(
+                model_size=cfg.get("model", voicemod.DEFAULT_MODEL),
+                device=cfg.get("device", "cpu"),
+            )
+            self._build_vocab()
+            self._load_whisper()
+
+        self._note(f"voice: listening {'on' if self.voice_in else 'off'}, "
+                   f"speaking {'on' if self.voice_out else 'off'}"
+                   f"{'   ·   hold ctrl+g to talk' if self.voice_in else ''}", "good")
+
+    def _ensure_speaker(self):
+        if self._speaker is None:
+            cfg = self.settings.voice or {}
+            self._speaker = voicemod.Speaker(
+                rate=int(cfg.get("rate", 185)),
+                voice=cfg.get("tts_voice") or voicemod.DEFAULT_VOICE,
+                speed=float(cfg.get("speed", 1.0)),
+            )
+        return self._speaker
+
+    @work(thread=True, exclusive=True)
+    def _pick_tts_voice(self, name: str) -> None:
+        """/voice voice <name> switches and previews; bare lists the options."""
+        sp = self._ensure_speaker()
+        every = sp.voices()
+
+        if not name:
+            us = [v for v in every if v.startswith("af_")]
+            uk = [v for v in every if v.startswith("bf_")]
+            rest = len(every) - len(us) - len(uk)
+            lines = [
+                "voices",
+                "  female (us)   " + "  ".join(us),
+                "  female (uk)   " + "  ".join(uk),
+                f"  other         {rest} more",
+                "",
+                f"  current: {sp.voice}    engine: {sp.engine}",
+                "  /voice voice af_bella    switch and hear it",
+            ]
+            self.call_from_thread(self._note, "\n".join(lines), "info")
+            return
+
+        if name not in every:
+            close = [v for v in every if name.lower() in v.lower()]
+            hint = ("\n  did you mean: " + ", ".join(close[:5])) if close else ""
+            self.call_from_thread(self._note, f"no voice called '{name}'{hint}", "warn")
+            return
+
+        sp.voice = name
+        self.settings.voice = {**(self.settings.voice or {}), "tts_voice": name}
+        self.call_from_thread(self._note, f"voice → {name}", "good")
+        sp.preview(name, "Hi, I'm Eunoia. This is how I sound from now on.")
+
+    def _build_vocab(self) -> None:
+        """Give the transcriber this project's filenames and symbols, so
+        dictated code-speak lands on real identifiers."""
+        files = self.completer.files()
+        symbols: list[str] = []
+        try:
+            symbols = graph.symbol_names(self.settings.cwd)[:400]
+        except Exception:
+            pass
+        self._vocab = voicemod.Vocabulary(files=files[:800], symbols=symbols)
+
+    @work(thread=True, exclusive=False)
+    def _load_whisper(self) -> None:
+        """Load the model off the UI thread; it takes a moment the first time."""
+        self.call_from_thread(self._note, "loading the speech model…", "info")
+        try:
+            self._listener.load()
+            self.call_from_thread(self._note, "speech model ready — hold ctrl+g "
+                                              "to talk", "good")
+        except Exception as e:
+            self.voice_in = False
+            self.call_from_thread(self._note, f"could not load speech model: {e}",
+                                  "error")
+
+    def action_talk(self) -> None:
+        """ctrl+g toggles recording: press to start, press again to send."""
+        if not self.voice_in or self._listener is None:
+            self._note("voice input is off — /voice in to enable it", "warn")
+            return
+        if self._listener.recording:
+            self._finish_talking()
+        else:
+            if self._speaker is not None:
+                self._speaker.silence()      # do not record our own voice
+            try:
+                self._listener.start()
+            except Exception as e:
+                self._note(f"microphone unavailable: {e}", "error")
+                return
+            self.query_one(Thinking).start("listening — ctrl+g to send")
+
+    @work(thread=True, exclusive=True)
+    def _finish_talking(self) -> None:
+        try:
+            text = self._listener.stop()
+        except Exception as e:
+            self.call_from_thread(self._note, f"transcription failed: {e}", "error")
+            self.call_from_thread(self.query_one(Thinking).stop)
+            return
+        self.call_from_thread(self.query_one(Thinking).stop)
+
+        if self._vocab is not None:
+            text = self._vocab.repair(text)
+        text = text.strip()
+        if not text:
+            self.call_from_thread(self._note, "heard nothing", "warn")
+            return
+        # Land it in the composer rather than sending blind, so a misheard
+        # word can be fixed before it becomes a command.
+        self.call_from_thread(self._put_transcript, text)
+
+    def _put_transcript(self, text: str) -> None:
+        inp = self.query_one(Input)
+        inp.value = (inp.value + " " + text).strip() if inp.value else text
+        inp.cursor_position = len(inp.value)
+        inp.focus()
+
+    def _apply_theme(self, name: str, announce: bool = True) -> None:
+        name = (name or "").lower().strip()
+        if name not in palette.PALETTES:
+            if announce:
+                self._note(f"theme must be one of: {', '.join(palette.PALETTES)}",
+                           "warn")
+            return
+        pal = palette.use(name)              # widgets read colours from this
+        self.theme = pal.name               # Textual repaints the stylesheet
+        self.settings.theme = name
+        self.refresh(recompose=False, layout=True)
+        for w in self.query("*"):
+            w.refresh()
+        if announce:
+            self._note(f"theme → {name}", "good")
+
+    def _show_tuning(self) -> None:
+        from . import tuning
+        self._note(f"model {self.settings.model}\n{tuning.describe(self.settings.model)}",
+                   "info")
 
     def action_interrupt(self) -> None:
         if self._turn is not None and not self._turn.is_finished:

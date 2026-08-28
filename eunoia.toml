@@ -2,6 +2,9 @@
 
 host = "http://localhost:11434"
 
+# dark | light
+theme = "dark"
+
 # readonly | confirm | auto
 mode = "confirm"
 
@@ -14,11 +17,56 @@ graph = true
 # Raise it if you have headroom; lower it if the model is swapping to disk.
 num_ctx = 16384
 
+# Custom or self-hosted endpoints. Built-in names (ollama, anthropic, openai,
+# openrouter, groq, deepseek, together, mistral, xai, lmstudio) need nothing
+# here - just set their API key in your environment.
+#
+# API keys are NEVER read from this file, only from the environment, so this
+# file stays safe to commit.
+#
+# [providers.myserver]
+# kind        = "openai"                    # openai | anthropic | ollama
+# base_url    = "http://192.168.1.50:8000/v1"
+# api_key_env = "MYSERVER_API_KEY"
+
+# Voice. Both halves run locally and offline; install with:
+#   pip install -e ".[voice]"
+# Desktop automation (open/close apps, drive windows, read the screen) is
+# offered ONLY to a model running on this machine, because everything it reads
+# is sent to whichever model is driving. That gate is not configurable.
+#
+# run_command is a general shell and can do the same things, so it follows the
+# same rule by default. Set this true only if you accept that a remote model
+# can run arbitrary commands here.
+remote_shell = false
+
+[voice]
+enabled     = "out"      # false | "out" speaks | "in" listens | "on" both
+model       = "base.en"  # whisper size: tiny.en | base.en | small.en
+device      = "cpu"      # cpu keeps the GPU free for a local LLM
+
+# Speech out uses Kokoro, a small neural TTS that runs locally on the CPU.
+# The 300MB model lives in ~/.eunoia/voices/ so it is shared between projects
+# and never committed. /voice voices lists them, /voice voice <name> auditions.
+tts_voice   = "af_heart"   # af_bella af_nicole af_sarah bf_emma bf_isabella …
+speed       = 1.0          # 0.8 slower, 1.2 faster
+rate        = 185          # only used by the fallback system voice
+
 [models]
 # `agent` is the tool-using mode. qwen beat llama3.1:8b 6/6 to 4/6 on tool
 # choice and code-reading accuracy, so it is the default despite needing
 # Eunoia's fallback tool-call parser.
-agent    = "qwen2.5-coder:7b"
+# Any provider:model string works here:
+#   anthropic:claude-opus-5
+#   openai:gpt-4o
+#   openrouter:anthropic/claude-sonnet-5
+#   groq:llama-3.3-70b-versatile
+# A bare name with no prefix means Ollama, so this stays local by default.
+# Local, and the best measured option: 4/4 on coding_bench (nemotron also
+# scores 4/4 but takes 3x longer), 8/8 on agent_bench. No credits, no expiry,
+# and desktop automation is only ever offered to a local model.
+# Swap to nvidia:nvidia/nemotron-3-super-120b-a12b for research or long context.
+agent = "qwen3.5:4b"
 # The rest are plain chat personas reusing your aicli profiles.
 debug    = "aicli-debug"
 test     = "aicli-test"

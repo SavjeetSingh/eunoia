@@ -65,7 +65,7 @@ def split(history: list[dict]) -> tuple[list[dict], list[dict]]:
 
 
 async def compact(
-    host: str, model: str, history: list[dict], num_ctx: int
+    model: str, history: list[dict], num_ctx: int
 ) -> tuple[list[dict], str] | None:
     """Summarise the older part of `history`.
 
@@ -80,7 +80,7 @@ async def compact(
         return None
 
     reply = await chat(
-        host, model,
+        model,
         [{"role": "system", "content": PROMPT},
          {"role": "user", "content": transcript}],
         num_ctx=num_ctx,

@@ -32,18 +32,99 @@ Cycle with `ctrl+r`, or `/mode <name>`.
 | `find_files` `grep` | · | Locate files by glob, search contents by regex |
 | `git_status` `git_diff` `git_log` | · | Inspect repo state |
 | `graph_query` `graph_explain` `graph_affected` `graph_route` | · | Ask the code graph about structure without opening files |
+| `web_search` `read_page` | · | Search the web, read an article with the markup stripped |
+| `youtube_search` | · | Find videos, channels, durations |
+| `list_apps` | · | What is running on the computer, with window titles |
 | `write_file` `edit_file` | ! | Create or modify files |
+| `open_app` `close_app` | ! | Launch and close desktop applications |
+| `focus_app` `window_control` | ! | Bring a window forward, minimise, maximise |
+| `youtube_play` | ! | Open a video in the browser |
 | `run_command` | ! | Run any shell command |
 | `git_commit` | ! | Commit staged work |
 
 Paths are confined to the project directory; `../..` escapes are refused.
+
+### Web and research
+
+`web_search` runs through DuckDuckGo with **no API key**. If `TAVILY_API_KEY`
+or `BRAVE_API_KEY` is set it uses that instead — both return cleaner results
+built for agents.
+
+`read_page` fetches a URL and strips navigation, ads and markup, so the model
+reads the article rather than the page furniture. That pairing is what makes
+research work: search, then actually read the sources.
+
+```
+research what changed in Python 3.14's free-threading vs 3.13, cite sources
+find me a video on textual widgets and play it
+```
+
+Both search tools are read-only, so they stay available in `readonly` mode.
+
+### Local-only capabilities
+
+**Anything that touches this computer is offered only to a model running on
+this computer.** Everything Eunoia reads off the screen — a window, an inbox,
+a chat thread — is sent to whichever model is driving. A hosted API must never
+be on the receiving end of that.
+
+| | local model | remote model |
+|---|---|---|
+| Read/edit project files, git, code graph, web search | yes | yes |
+| `list_apps` `open_app` `close_app` `focus_app` `window_control` | yes | **withheld** |
+| `ui_windows` `ui_inspect` `ui_read` `ui_type` `ui_click` `ui_keys` | yes | **withheld** |
+| `run_command` | yes | **withheld** by default |
+
+`run_command` is on that list because a shell can do everything the desktop
+tools can. Without it gated, a remote model asked to list your windows simply
+runs `Get-Process` instead — which is exactly what happened the first time this
+was tested. Set `remote_shell = true` in `eunoia.toml` only if you accept that.
+
+The gate is enforced three times over: the tool schemas are never sent to a
+remote model, the agent refuses the call before it reaches approval, and
+`tools.run` blocks it at execution. The status bar shows `local` or `remote`,
+and `/tools` marks withheld tools with `⌂`.
+
+**Screen reads are redacted.** `ui_read` masks anything shaped like a
+credential — `sk-`/`csk-` keys, GitHub and Slack tokens, AWS ids, JWTs, long
+base64 blobs, and `password:`/`token=` lines — before the text reaches the
+model. Ordinary messages pass through untouched.
+
+### Controlling applications
+
+Eunoia can drive the desktop: *"close chrome"*, *"open notepad with today's
+log"*, *"minimise everything except vscode"*.
+
+Three rules hold regardless of permission mode:
+
+- **Critical Windows processes are always refused** — `lsass`, `csrss`,
+  `winlogon`, `svchost` and friends. Closing one crashes or reboots the machine.
+- **Eunoia never kills its own session.** Its process and every parent are
+  protected, so "close the terminal" cannot end the conversation answering you.
+- **Closing is graceful first.** The app is asked to close so it can prompt
+  about unsaved work; `force` is a separate, explicit argument.
+
+The approval modal shows **what would actually be affected**, not the
+arguments. `close_app(name="notepad")` matches by name, which can catch a
+window holding your own work — so the prompt resolves it live:
+
+```
+◆ eunoia wants to close_app
+
+Would close 1 process(es):
+  close Notepad.exe pid 12056  "api keys.txt - Notepad"
+```
+
+That is the difference between approving a word and approving a consequence.
 
 ### Commands
 
 ```
 /help                 list everything
 /mode readonly|confirm|auto
-/model agent|debug|test|frontend|backend|codegen|ask
+/model <persona> or provider:model
+/providers            list backends and which keys are set
+/models <provider>    list a provider's models
 /commit               read the staged diff, write a message, commit
 /review               review the current diff for bugs
 /graph                rebuild the code graph and show what it knows
@@ -120,6 +201,148 @@ demand; `graph = false` in `eunoia.toml` turns the whole thing off.
 `graphify-out/` is gitignored — it is generated output, and a fresh clone
 rebuilds it on the first run.
 
+### Switching models
+
+`/model` with no argument, or **ctrl+o**, opens a picker: type to filter,
+arrows to move, enter to switch.
+
+```
+  ● openrouter  nvidia/nemotron-3-super-120b-a12b:free   8/8 · 4.4s/turn · free
+    ollama      qwen2.5-coder:7b                         8/8 · 11.7s/turn · local
+    ollama      qwen2.5-coder:3b                         3/4 · fast but guesses
+    ○ anthropic claude-opus-5                            no API key
+```
+
+The current model is pinned to the top, local models come next (they always
+work), then free ones. Models measured with `bench/agent_bench.py` carry their
+score, so the list says what is actually known rather than implying every
+option is equal. `○` means the provider has no API key set.
+
+Filtering matches provider, name and note — `free`, `claude`, `nemotron super`.
+Local models and suggestions appear instantly; the full remote listing (400+
+models) loads behind them.
+
+Or switch directly, which is what the picker does for you:
+
+```
+/model anthropic:claude-opus-5
+/model openai:gpt-4o
+/model openrouter:anthropic/claude-sonnet-5
+/model groq:llama-3.3-70b-versatile
+/model qwen2.5-coder:7b            # no prefix = Ollama, still local and free
+```
+
+`/providers` lists every backend and whether its key is set; `/models <provider>`
+lists what that provider offers.
+
+| Provider | Env var | Notes |
+|---|---|---|
+| `ollama` | - | local, free, offline |
+| `anthropic` | `ANTHROPIC_API_KEY` | Claude, via the official SDK |
+| `openai` | `OPENAI_API_KEY` | GPT |
+| `openrouter` | `OPENROUTER_API_KEY` | hundreds of models behind one key |
+| `groq` | `GROQ_API_KEY` | very fast inference |
+| `deepseek` | `DEEPSEEK_API_KEY` | cheap coding models |
+| `together` `mistral` `xai` | matching `*_API_KEY` | open and frontier models |
+| `lmstudio` | - | local LM Studio on port 1234 |
+
+**API keys are read from the environment only** - never from `eunoia.toml`, so
+the config file stays safe to commit. Point Eunoia at any other OpenAI-compatible
+server (vLLM, a colleague's box) with a `[providers.name]` block in `eunoia.toml`.
+
+Anything with an OpenAI-compatible `/chat/completions` endpoint works through one
+adapter; Claude has its own, since its message shape differs. Both fall back to
+parsing tool calls out of prose, which is what makes open-weight models usable
+as agents at all.
+
+### Free API keys
+
+The free tiers worth having, in order of usefulness for an agent. What matters
+is the **daily token budget**, not speed: one agent turn burns 3-8K tokens, so
+a 100K/day cap is ~15-20 turns.
+
+| Provider | Free allowance | Sign up |
+|---|---|---|
+| **Cerebras** | ~1M tokens/day | [cloud.cerebras.ai](https://cloud.cerebras.ai) |
+| **OpenRouter** | 50 req/day on `:free` models | [openrouter.ai/keys](https://openrouter.ai/keys) |
+| Groq | ~100K tokens/day, very fast | [console.groq.com](https://console.groq.com) |
+| SambaNova | 200K tokens/day | [cloud.sambanova.ai](https://cloud.sambanova.ai) |
+| Gemini | free tier, no card | [aistudio.google.com](https://aistudio.google.com) |
+
+Set the key in your environment and restart:
+
+```powershell
+[Environment]::SetEnvironmentVariable("CEREBRAS_API_KEY", "csk-...", "User")
+[Environment]::SetEnvironmentVariable("OPENROUTER_API_KEY", "sk-or-...", "User")
+```
+
+Then `/providers` shows a filled dot, `/models cerebras` lists what it serves,
+and `/model cerebras:llama-3.3-70b` switches to it.
+
+### Per-model tuning
+
+Models differ, and the differences are measurable, so the system prompt is
+assembled per model rather than fixed. `/tuning` shows the active profile.
+
+| Profile | Applies to | Temp | Scaffolds | Steps |
+|---|---|---|---|---|
+| `tiny-coder` | qwen 3B | 0.1 | 6 | 6 |
+| `qwen-coder` | qwen coder 7B+ | 0.2 | 6 | 8 |
+| `llama-3` | llama 3.x | 0.3 | 6 | 8 |
+| `large-open` | 70B+ open models | 0.3 | 2 | 12 |
+| `claude` / `gpt` | frontier | - | 0 | 16 |
+
+**Scaffolds** are prompt blocks that patch failure modes small models have —
+"never run a tool to answer hi", "trust the tool over your training", "finish
+what you start". Every one was added to fix a benchmark case a 7B actually
+failed. A frontier model does not have those failure modes, so it does not get
+the text: that scaffolding is prompt bloat written for a weaker model. Claude
+gets a 1829-character prompt where qwen gets 2882.
+
+The profile also decides sampling parameters (Claude 4.6+ rejects `temperature`
+outright, so its profile sends none), the tool-step budget, and whether the
+prose tool-call parser runs at all.
+
+### Voice
+
+Two-way, and entirely local — Whisper in, the system voice out. Nothing is sent
+anywhere.
+
+```powershell
+pip install -e ".[voice]"
+```
+
+```
+/voice on              listen and speak
+/voice in              listen only   ·   /voice out   speak only
+/voice off
+/voice voices          list the available voices
+/voice voice af_bella  switch, and hear it immediately
+ctrl+g                 press to start talking, press again to send
+```
+
+**Speech out is Kokoro**, an 82M-parameter neural TTS that runs on the CPU —
+about 1.5 seconds to synthesise 4 seconds of speech, entirely offline. It
+sounds nothing like the legacy SAPI voices, which are the fallback if the
+model is not installed.
+
+15 female voices (`af_heart` `af_bella` `af_nicole` `af_sarah` `af_nova`
+`bf_emma` `bf_isabella` …) plus male and non-English ones — 54 in total.
+The 300MB model lives in `~/.eunoia/voices/`, outside the repo.
+
+Transcripts land **in the composer, not straight into a turn**, so a misheard
+word is fixable before it becomes a command.
+
+Dictated code-speak is where speech recognition normally falls apart. Eunoia
+repairs it against the project itself: the file list and the code graph's
+symbols are used to snap words back onto real identifiers, so *"open messages
+py"* becomes `eunoia/widgets/messages.py` and *"the tool card widget"* becomes
+`ToolCard`.
+
+Speech out strips code blocks rather than reading a diff aloud — it says the
+code is on screen and reads the prose. Whisper runs on the **CPU** by default,
+so it never competes with a local model for the GPU.
+
 ### Personas
 
 `agent` is the tool-using mode and runs on `qwen2.5-coder:7b`. It beat
@@ -157,6 +380,29 @@ python -m venv .venv
 pip install -e .
 aicli setup          # creates the aicli-* profiles in Ollama
 aicli models         # verify
+```
+
+### Running `eunoia` from anywhere
+
+A launcher at `~/.eunoia/bin/eunoia.cmd` calls the project virtualenv, and that
+one directory is on your user PATH. Only `eunoia` is exposed — the venv's other
+executables (`python`, `pip`, `ruff`, `pytest`) stay out of your PATH, so
+nothing gets shadowed.
+
+Because it is a shim rather than a copy, edits to the source take effect on the
+next launch. No reinstall.
+
+**Config resolution.** Eunoia looks for `eunoia.toml` walking up from the
+current directory, then falls back to `~/.eunoia/eunoia.toml`. So a project
+with its own config wins locally, and everywhere else you still get your model,
+voice and mode instead of silently reverting to defaults.
+
+```
+~/.eunoia/
+  eunoia.toml     global settings
+  .env            API keys
+  bin/eunoia.cmd  the launcher
+  voices/         Kokoro TTS model
 ```
 
 ## Use

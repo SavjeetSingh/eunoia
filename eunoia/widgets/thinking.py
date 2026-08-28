@@ -6,7 +6,8 @@ import time
 from rich.text import Text
 from textual.widgets import Static
 
-from ..theme import GRADIENT, dim_ramp, gradient_text
+from ..palette import P
+from ..theme import dim_ramp, gradient_text
 
 ORB = "◜◠◝◞◡◟"
 TRACK = "·········"
@@ -54,9 +55,10 @@ class Thinking(Static):
         elapsed = time.monotonic() - self._t0
 
         out = Text()
-        out.append(orb + " ", style=GRADIENT[(self._frame // 3) % len(GRADIENT)] + " bold")
+        grad = P.gradient
+        out.append(orb + " ", style=grad[(self._frame // 3) % len(grad)] + " bold")
         out.append_text(gradient_text(self._label, offset=-self._frame / 60))
         out.append(" ")
         out.append_text(dim_ramp(TRACK, lit))
-        out.append(f"  {elapsed:4.1f}s", style="#3A4152")
+        out.append(f"  {elapsed:4.1f}s", style=f"{P.faint}")
         return out

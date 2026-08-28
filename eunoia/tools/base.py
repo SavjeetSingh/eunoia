@@ -22,7 +22,14 @@ class Tool:
     fn: Callable[..., ToolResult]
     params: ParamSpec = field(default_factory=dict)
     writes: bool = False          # mutates the filesystem or runs a command
+    # Touches the desktop, other applications, or whatever is on screen.
+    # Only ever offered to a model running on this machine.
+    local_only: bool = False
     needs_root: bool = True       # fn takes `root` as its first argument
+    # Optional: (root, args) -> a description of what this call would actually
+    # affect, resolved against live state. Shown in the approval modal, so the
+    # user approves the real consequence rather than the arguments.
+    plan: Callable[..., str] | None = None
 
     def schema(self) -> dict:
         props = {
@@ -41,6 +48,16 @@ class Tool:
                 },
             },
         }
+
+    def foresee(self, root, args: dict) -> str:
+        """What this call would do, if the tool can work it out."""
+        if self.plan is None:
+            return ""
+        try:
+            return self.plan(root, **{k: v for k, v in args.items()
+                                      if k in self.params})
+        except Exception:
+            return ""
 
     def preview(self, args: dict) -> str:
         """One-line human summary shown in the approval modal."""
