@@ -36,6 +36,7 @@ __all__ = [
     "LLMError", "Provider", "Reply", "ToolCall", "ProviderSpec",
     "is_degenerate", "parse_content_tool_calls", "strip_json_noise",
     "resolve", "get", "known", "describe", "BUILTIN", "is_local", "locality",
+    "ready",
 ]
 
 
@@ -145,7 +146,8 @@ def get(provider_name: str) -> Provider:
                               base_url=spec.base_url or None)
     else:
         p = OpenAICompatProvider(name=provider_name, base_url=spec.base_url,
-                                 api_key=key, headers=spec.headers)
+                                 api_key=key, headers=spec.headers,
+                                 key_env=spec.api_key_env)
 
     _cache[provider_name] = p
     return p
@@ -183,6 +185,20 @@ def is_local(model_string: str) -> bool:
 
 def locality(model_string: str) -> str:
     return "local" if is_local(model_string) else "remote"
+
+
+def ready(model_string: str) -> bool:
+    """True when this model's provider already has what it needs to answer.
+
+    Local models are always ready; a hosted one is ready once its key is in
+    the environment. This is what lets a model chain fall back instead of
+    failing: see config.pick().
+    """
+    name, _model = split(model_string)
+    spec = _registry.get(name)
+    if spec is None:
+        return False
+    return (not spec.api_key_env) or bool(os.environ.get(spec.api_key_env))
 
 
 def describe(model_string: str) -> str:

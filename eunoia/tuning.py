@@ -79,6 +79,18 @@ class Profile:
     label: str = "default"
     temperature: float | None = None
     top_p: float | None = None
+    top_k: int | None = None
+    # Some Modelfiles bake in a presence penalty tuned for chat, where not
+    # repeating yourself is a virtue. Code is the opposite: the same
+    # identifiers, keywords and brackets have to recur exactly, and a model
+    # pushed away from tokens it has already emitted will rename a variable
+    # mid-function or reach for a synonym that is not in the API.
+    # qwen3.5 ships presence_penalty 1.5, so pin it to 0 for coding work.
+    # Length is NOT the reason: measured both ways it moves in either
+    # direction depending on the prompt (-42% on one long generation, +37%
+    # on three short ones). The reason is correctness, not speed.
+    # Only sent when set, so a profile that says nothing keeps model defaults.
+    presence_penalty: float | None = None
     # Scaffolding blocks appended to the core prompt, weakest models get most.
     scaffolds: list[str] = field(default_factory=list)
     # Parse tool calls out of prose when the tool channel comes back empty.
@@ -141,12 +153,14 @@ PROFILES: list[tuple[str, Profile]] = [
     ("deepseek*", Profile(label="deepseek", temperature=0.2,
                           scaffolds=[GREETINGS, FINISH, VERIFY], max_steps=12)),
     ("qwen3*", Profile(
-        label="qwen3", temperature=0.3,
+        label="qwen3", temperature=0.3, presence_penalty=0.0,
         scaffolds=[GREETINGS, FINISH, VERIFY], max_steps=12,
         notes="Reasoning model. Thinking is left off: it answered 17*23 in "
-              "2.5s without it and 33.6s with, for the same result.",
+              "2.5s without it and 33.6s with, for the same result. The "
+              "Modelfile's presence_penalty 1.5 is pinned to 0 so the model "
+              "is free to repeat identifiers exactly.",
     )),
-    ("*qwen3*", Profile(label="qwen3", temperature=0.3,
+    ("*qwen3*", Profile(label="qwen3", temperature=0.3, presence_penalty=0.0,
                         scaffolds=[GREETINGS, FINISH, VERIFY], max_steps=12)),
     # Frontier models: no scaffolding, they already work this way.
     ("claude-*", Profile(
@@ -200,10 +214,10 @@ def options(model_string: str) -> dict:
     """Sampling parameters to send, if this model accepts them."""
     p = for_model(model_string)
     out = {}
-    if p.temperature is not None:
-        out["temperature"] = p.temperature
-    if p.top_p is not None:
-        out["top_p"] = p.top_p
+    for name in ("temperature", "top_p", "top_k", "presence_penalty"):
+        value = getattr(p, name)
+        if value is not None:
+            out[name] = value
     return out
 
 

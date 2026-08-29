@@ -255,6 +255,57 @@ adapter; Claude has its own, since its message shape differs. Both fall back to
 parsing tool calls out of prose, which is what makes open-weight models usable
 as agents at all.
 
+### Fitting the model to your GPU
+
+The single biggest thing that decides how fast a local model feels is whether
+it fits in VRAM. Ollama does not refuse a model that is too big - it quietly
+runs the overflow on the CPU, and the same model is then three to five times
+slower with no error to tell you why. `ollama ps` is where this shows up:
+
+```
+NAME          SIZE      PROCESSOR          CONTEXT
+qwen3.5:4b    4.2 GB    56%/44% CPU/GPU    16384      <- half of it is on the CPU
+```
+
+Measured on a 4GB RTX 3050 laptop, same prompt, same machine:
+
+| Model | `num_ctx` | Loaded | Speed |
+|---|---|---|---|
+| `qwen3.5:4b` | 16384 | 56% CPU / 44% GPU | 13 tok/s |
+| `qwen3.5:4b` | 4096 | 50% CPU / 50% GPU | 15 tok/s |
+| `qwen2.5-coder:7b-instruct-q3_K_M` | 8192 | 49% CPU / 51% GPU | 13 tok/s |
+| `qwen2.5-coder:3b` | 16384 | 19% CPU / 81% GPU | 50 tok/s |
+| `qwen2.5-coder:3b` | 8192 | **100% GPU** | **73 tok/s** |
+
+The jump is not gradual: it happens the moment the weights *plus* the KV cache
+for `num_ctx` stop fitting. Below the line you get full speed, above it you pay
+CPU rates for the whole model. So the two knobs are the model and `num_ctx`,
+and lowering `num_ctx` only helps if it actually gets you under the line -
+dropping 16384 to 4096 bought 2 tok/s on a model that was too big either way.
+
+Things that sound like they should help here and did not: `OLLAMA_KV_CACHE_TYPE=q8_0`
+shrank the cache enough to fit `qwen2.5-coder:3b` at 16384 entirely on the GPU
+but ran it at 32 tok/s rather than 50, because the dequantisation costs more
+than the offload saved. Measure it on your own card before believing it.
+
+**The honest limit.** On 4GB, the models that fit are 3B-class, and a 3B writes
+a page whose buttons do not work. That is not a settings problem and no amount
+of tuning fixes it - see `bench/coding_bench.py`, whose "wire up a web page"
+task exists precisely to make that failure visible. If you have a small card,
+the answer is to keep the agent local and send the code writing somewhere else,
+which is what a model chain is for:
+
+```toml
+[models]
+agent    = "qwen3.5:4b"                              # local: drives the tools
+frontend = "cerebras:gpt-oss-120b|qwen3.5:4b"        # hosted if the key is set
+```
+
+A `|`-separated chain means "the first one whose provider has a key". A missing
+key falls through to the next option instead of failing on the first message,
+so the same config works on a machine with keys and one without. Put a local
+model last.
+
 ### Free API keys
 
 The free tiers worth having, in order of usefulness for an agent. What matters

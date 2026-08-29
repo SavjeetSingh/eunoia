@@ -18,10 +18,11 @@ _cache: dict[str, tuple[float, list[str]]] = {}
 # Models measured with bench/agent_bench.py, so the picker can say what is
 # actually known rather than implying every option is equal.
 VERIFIED: dict[str, str] = {
-    "qwen3.5:4b": "coding 4/4 · agent 8/8 · local · best measured",
+    "qwen3.5:4b": "coding 4/5 · agent 8/8 · local · fails the web page task",
     "qwen2.5-coder:7b": "agent 8/8 but coding 0/4 - does not finish tasks",
     "nvidia/nemotron-3-super-120b-a12b:free": "8/8 · 4.4s/turn · 50/day",
-    "nvidia/nemotron-3-super-120b-a12b": "coding 4/4 · agent 8/8 · 3x slower than local",
+    "nvidia/nemotron-3-super-120b-a12b": "coding 4/5 · agent 8/8 · passes the web page task",
+    "gpt-oss-120b": "unusable here - account returns 'billing not active'",
     "cohere/north-mini-code:free": "verified · 1.6s · free",
     "minimax/minimax-m2.7:free": "verified · 11.8s · free",
     "qwen2.5-coder:3b": "3/4 · fast but guesses",
@@ -32,12 +33,17 @@ VERIFIED: dict[str, str] = {
 # the first keystroke.
 SUGGESTED: list[tuple[str, str]] = [
     ("ollama", "qwen3.5:4b"),
+    # Cerebras serves a very small menu, very fast - but only once the account
+    # is funded. VERIFIED carries the "billing not active" note for the day it
+    # is not, so the picker says so instead of just failing.
+    ("cerebras", "gpt-oss-120b"),
     # Same weights as the OpenRouter ':free' entry below, but NVIDIA rate
     # limits per minute instead of capping the day at 50 requests.
     ("nvidia", "nvidia/nemotron-3-super-120b-a12b"),
     ("openrouter", "nvidia/nemotron-3-super-120b-a12b:free"),
+    ("openrouter", "z-ai/glm-5.2:free"),
     ("openrouter", "cohere/north-mini-code:free"),
-    ("openrouter", "minimax/minimax-m2.7:free"),
+    ("openrouter", "minimax/minimax-m3:free"),
     ("anthropic", "claude-opus-5"),
     ("anthropic", "claude-sonnet-5"),
     ("openai", "gpt-4o"),

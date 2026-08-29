@@ -67,10 +67,33 @@ rate        = 185          # only used by the fallback system voice
 # and desktop automation is only ever offered to a local model.
 # Swap to nvidia:nvidia/nemotron-3-super-120b-a12b for research or long context.
 agent = "qwen3.5:4b"
-# The rest are plain chat personas reusing your aicli profiles.
-debug    = "aicli-debug"
-test     = "aicli-test"
-frontend = "aicli-frontend"
-backend  = "aicli-backend"
-codegen  = "aicli-codegen"
+
+# The coding personas are CHAINS: "a|b" means "a if its API key is set,
+# otherwise b". A missing key falls through instead of failing on the first
+# message, so this file works with or without ~/.eunoia/.env. Put a local
+# model last.
+#
+# They used to point at the aicli-* profiles, which are all built FROM
+# qwen2.5-coder:7b - the model coding_bench scores 0/4. So the modes you reach
+# for to build something were using the worst-measured coder in the catalogue.
+# That is what "make me a web page" was hitting.
+#
+# Why hosted at all: on a 4GB card nothing that fits writes a working page.
+# See "Fitting the model to your GPU" in the README for the measurements.
+#
+# nemotron over the local model on coding_bench's "wire up a web page":
+# it passes in 71s, qwen3.5:4b fails in 192s. Both score 4/5 overall, but on
+# different tasks - nemotron misses "follow the instruction exactly" (it
+# answered without calling a tool, so it never wrote the file), while the
+# local model misses the page. For modes whose whole job is writing code that
+# runs, failing the page is the one that matters.
+#
+# Not cerebras: the key is accepted but the account returns "billing not
+# active", and a chain only checks that a key exists, not that it works.
+debug    = "nvidia:nvidia/nemotron-3-super-120b-a12b|qwen3.5:4b"
+test     = "nvidia:nvidia/nemotron-3-super-120b-a12b|qwen3.5:4b"
+frontend = "nvidia:nvidia/nemotron-3-super-120b-a12b|qwen3.5:4b"
+backend  = "nvidia:nvidia/nemotron-3-super-120b-a12b|qwen3.5:4b"
+codegen  = "nvidia:nvidia/nemotron-3-super-120b-a12b|qwen3.5:4b"
+# Plain chat, no code: the local persona is fine here.
 ask      = "aicli-qna"

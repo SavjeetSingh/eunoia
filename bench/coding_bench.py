@@ -33,12 +33,26 @@ class Task:
     """One coding job: seed files, a prompt, and an objective check."""
 
     def __init__(self, name: str, files: dict[str, str], prompt: str,
-                 check: str, expect: str):
+                 check: str, expect: str, needs=None):
         self.name = name
         self.files = files
         self.prompt = prompt
         self.check = check        # command run in the sandbox afterwards
         self.expect = expect      # substring that must appear in its output
+        self.needs = needs        # callable -> "" if runnable, else why not
+
+
+WEB_DIR = Path(__file__).resolve().parent / "web"
+WEB_CHECK = WEB_DIR / "check_todo.js"
+
+
+def web_ready() -> str:
+    """Empty when the DOM tasks can run, otherwise why they cannot."""
+    if shutil.which("node") is None:
+        return "node not on PATH"
+    if not (WEB_DIR / "node_modules" / "jsdom").is_dir():
+        return "jsdom missing - run: cd bench/web && npm install"
+    return ""
 
 
 TASKS = [
@@ -100,6 +114,33 @@ TASKS = [
         f'{PY} -c "import nums; print(nums.second_largest()); print(nums.VALUES)"',
         "6\n[3, 1, 4, 1, 5, 9, 2, 6]",
     ),
+    # The Python tasks above are all one function in one file, and a 7B can
+    # score well on them while still shipping a page whose buttons do nothing.
+    # This task exists because that actually happened: the model wrote a
+    # filter that looped over every todo and only ever restyled the last DOM
+    # node. It reads as finished code. Only running it shows otherwise.
+    Task(
+        "wire up a web page",
+        {},
+        "Create index.html: a complete, self-contained todo page (HTML, CSS "
+        "and JS all in the one file, no frameworks, no CDN links). Use "
+        "exactly these ids and classes so it can be tested automatically:\n"
+        "  - a text input with id 'new-todo', and an add button with id 'add'\n"
+        "  - a list <ul id='list'> whose direct children are <li> items\n"
+        "  - every item contains a control with class 'toggle' and a button "
+        "with class 'delete', and the <li> itself carries the class 'done' "
+        "while that item is completed\n"
+        "  - three filter buttons with ids 'f-all', 'f-active', 'f-done'\n"
+        "Behaviour: adding appends an item; clicking .toggle flips done; "
+        "clicking .delete removes that one item; each filter shows only the "
+        "matching items, and the chosen filter stays applied when items are "
+        "later added, toggled or deleted; the list persists to localStorage "
+        "under the key 'todos' as a JSON array. Item text must be inserted "
+        "as text, never as HTML.",
+        f'node "{WEB_CHECK}" index.html',
+        "ALL CHECKS PASSED",
+        needs=web_ready,
+    ),
 ]
 
 
@@ -116,11 +157,14 @@ async def run_task(model: str, task: Task) -> tuple[bool, str, float, int]:
         agent = Agent(s)
 
         steps = 0
+        errors: list[str] = []
         t0 = time.time()
         try:
             async for ev in agent.run(task.prompt):
                 if ev.phase == "tool_request":
                     steps += 1
+                elif ev.phase == "error":
+                    errors.append(ev.text or "")
         except Exception as e:
             return False, f"crashed: {type(e).__name__}: {e}", time.time() - t0, steps
         elapsed = time.time() - t0
@@ -130,6 +174,10 @@ async def run_task(model: str, task: Task) -> tuple[bool, str, float, int]:
         out = (proc.stdout or "") + (proc.stderr or "")
         ok = all(line.strip() in out for line in task.expect.splitlines())
         detail = " ".join(out.split())[:100]
+        # A provider that never answered is not a model that scored zero, so
+        # say which one it was.
+        if not ok and errors:
+            detail = "agent error: " + " | ".join(errors)[:160]
         return ok, detail, elapsed, steps
     finally:
         shutil.rmtree(sandbox, ignore_errors=True)
@@ -140,6 +188,9 @@ async def bench(model: str) -> None:
     passed = 0
     clock = 0.0
     for task in TASKS:
+        if task.needs and (why := task.needs()):
+            print(f"  [SKIP] {task.name:26} {why}")
+            continue
         ok, detail, elapsed, steps = await run_task(model, task)
         passed += ok
         clock += elapsed
@@ -147,7 +198,8 @@ async def bench(model: str) -> None:
               f"{elapsed:5.0f}s {steps:2} tool calls")
         if not ok:
             print(f"         got: {detail}")
-    print(f"  SCORE {passed}/{len(TASKS)}   {clock:.0f}s total")
+    ran = sum(1 for t in TASKS if not (t.needs and t.needs()))
+    print(f"  SCORE {passed}/{ran}   {clock:.0f}s total")
 
 
 async def main() -> None:

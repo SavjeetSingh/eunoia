@@ -7,21 +7,41 @@ from pathlib import Path
 
 OLLAMA_HOST = "http://localhost:11434"
 
-# qwen2.5-coder emits tool calls as raw JSON in content rather than natively,
-# which llm.py normalises. It is worth it: benchmarked against llama3.1:8b on
-# tool choice and code-reading accuracy, qwen scored 6/6 to llama's 4/6.
-AGENT_MODEL = "qwen2.5-coder:7b"
+# The tool-driving model. qwen3.5:4b scores 8/8 on agent_bench and 4/5 on
+# coding_bench, the best of anything that runs on this machine. It emits tool
+# calls as raw JSON in content rather than natively, which llm.py normalises.
+# It stays local: desktop automation is only ever offered to a local model.
+AGENT_MODEL = "qwen3.5:4b"
 CHAT_MODEL = "llama3.1:8b"
 FAST_MODEL = "qwen2.5-coder:3b"
 
-# /mode personas -> the aicli-* Ollama profiles you already built.
+# A hosted coder for the personas that write real code. Every aicli-* persona
+# is built FROM qwen2.5-coder:7b, which scored 0 of the 4 original coding_bench
+# tasks - it reads code well but does not finish one. So the "write me a page"
+# modes were reaching for the worst-measured coder in the catalogue.
+#
+# These are chains: "a|b" means "a if its key is set, otherwise b". So this
+# stays fully local until you add a key, then upgrades itself. See pick().
+#
+# nemotron first because it is the only option measured to pass coding_bench's
+# "wire up a web page" task (71s) that the local model fails (192s). NVIDIA
+# rate limits per minute; the OpenRouter copy is the same weights capped at 50
+# requests a day, so it is the second choice, and local is the last.
+CODER = (
+    "nvidia:nvidia/nemotron-3-super-120b-a12b"
+    "|openrouter:nvidia/nemotron-3-super-120b-a12b:free"
+    "|qwen3.5:4b"
+)
+
+# /mode personas. `agent` stays local on purpose: desktop automation is only
+# ever offered to a model running on this machine.
 PERSONAS: dict[str, str] = {
     "agent": AGENT_MODEL,
-    "debug": "aicli-debug",
-    "test": "aicli-test",
-    "frontend": "aicli-frontend",
-    "backend": "aicli-backend",
-    "codegen": "aicli-codegen",
+    "debug": CODER,
+    "test": CODER,
+    "frontend": CODER,
+    "backend": CODER,
+    "codegen": CODER,
     "ask": "aicli-qna",
 }
 
@@ -70,6 +90,35 @@ class Settings:
 GLOBAL_DIR = Path.home() / ".eunoia"
 
 
+def pick(spec: str) -> str:
+    """Resolve a '|'-separated model chain to the first ready option.
+
+    "nvidia:nvidia/nemotron-3-super-120b-a12b|qwen3.5:4b" means: use the
+    hosted model if NVIDIA_API_KEY is set, otherwise fall back to the local
+    one. This is what makes a hybrid config safe to ship - a missing key
+    quietly degrades to local instead of failing on the first message.
+
+    The last option is the fallback of last resort, so put a local model
+    there. A plain model string with no '|' is returned unchanged.
+
+    This checks that a key is *present*, not that it works - verifying it
+    would mean a network round trip per provider on every launch. A key
+    belonging to a suspended or unfunded account still counts as ready and
+    will fail on first use, with the provider's own message ("billing not
+    active for this account"). So order a chain by what you have actually
+    seen answer, not by what you have signed up for.
+    """
+    from . import providers
+
+    options = [o.strip() for o in spec.split("|") if o.strip()]
+    if not options:
+        return spec
+    for option in options:
+        if providers.ready(option):
+            return option
+    return options[-1]
+
+
 def _find(name: str) -> Path | None:
     """Nearest config walking up from the current directory, else the global
     one in ~/.eunoia/.
@@ -110,6 +159,9 @@ def load() -> Settings:
 
     # Register providers before anything tries to resolve a model string.
     providers.configure(custom, ollama_host=s.host)
+
+    # Now that the registry knows which keys exist, collapse any model chains.
+    s.models = {role: pick(spec) for role, spec in s.models.items()}
 
     # Apply the shell policy to the registry itself, so every gate that reads
     # local_only - schema, approval and execution - sees the same answer.

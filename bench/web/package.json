@@ -1,0 +1,7 @@
+{
+  "name": "eunoia-web-bench",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Headless DOM harness for bench/coding_bench.py web tasks.",
+  "dependencies": { "jsdom": "^26.0.0" }
+}

@@ -24,11 +24,13 @@ class OpenAICompatProvider:
     needs_key = True
 
     def __init__(self, name: str, base_url: str, api_key: str | None = None,
-                 headers: dict[str, str] | None = None, **_: Any) -> None:
+                 headers: dict[str, str] | None = None,
+                 key_env: str = "", **_: Any) -> None:
         self.name = name
         self.base_url = base_url.rstrip("/")
         self.api_key = api_key
         self.extra_headers = headers or {}
+        self.key_env = key_env      # named in the error, so it is actionable
 
     def _headers(self) -> dict[str, str]:
         h = {"Content-Type": "application/json", **self.extra_headers}
@@ -38,9 +40,10 @@ class OpenAICompatProvider:
 
     def check(self, model: str = "") -> None:
         if not self.api_key:
+            want = self.key_env or f"{self.name.upper()}_API_KEY"
             raise LLMError(
-                f"No API key for '{self.name}'. Set the environment variable it "
-                f"expects, then restart Eunoia."
+                f"No API key for '{self.name}'. Put {want}=... in your .env "
+                f"(this directory or ~/.eunoia/.env), then restart Eunoia."
             )
 
     def list_models(self) -> list[str]:
