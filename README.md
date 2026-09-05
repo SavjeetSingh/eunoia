@@ -35,9 +35,11 @@ Cycle with `ctrl+r`, or `/mode <name>`.
 | `web_search` `read_page` | · | Search the web, read an article with the markup stripped |
 | `youtube_search` | · | Find videos, channels, durations |
 | `list_apps` | · | What is running on the computer, with window titles |
+| `get_volume` `get_brightness` `clipboard_read` (Linux) | · | Read volume, brightness, clipboard |
 | `write_file` `edit_file` | ! | Create or modify files |
 | `open_app` `close_app` | ! | Launch and close desktop applications |
 | `focus_app` `window_control` | ! | Bring a window forward, minimise, maximise |
+| `set_volume` `set_brightness` `send_notification` `clipboard_write` `take_screenshot` (Linux) | ! | Adjust volume/brightness, notify, copy, screenshot |
 | `youtube_play` | ! | Open a video in the browser |
 | `run_command` | ! | Run any shell command |
 | `git_commit` | ! | Commit staged work |
@@ -73,6 +75,7 @@ be on the receiving end of that.
 | Read/edit project files, git, code graph, web search | yes | yes |
 | `list_apps` `open_app` `close_app` `focus_app` `window_control` | yes | **withheld** |
 | `ui_windows` `ui_inspect` `ui_read` `ui_type` `ui_click` `ui_keys` | yes | **withheld** |
+| Linux only: `get_volume` `set_volume` `get_brightness` `set_brightness` `send_notification` `clipboard_read` `clipboard_write` `take_screenshot` | yes | **withheld** |
 | `run_command` | yes | **withheld** by default |
 
 `run_command` is on that list because a shell can do everything the desktop
@@ -97,10 +100,18 @@ log"*, *"minimise everything except vscode"*.
 
 Three rules hold regardless of permission mode:
 
-- **Critical Windows processes are always refused** — `lsass`, `csrss`,
-  `winlogon`, `svchost` and friends. Closing one crashes or reboots the machine.
+- **Critical system processes are always refused** — on Windows `lsass`,
+  `csrss`, `winlogon`, `svchost` and friends; on Linux `systemd`, `Hyprland`,
+  `Xwayland`, `NetworkManager` and the other session-critical daemons.
+  Closing one crashes or reboots the machine (or, on Linux, tears down the
+  whole graphical session).
 - **Eunoia never kills its own session.** Its process and every parent are
-  protected, so "close the terminal" cannot end the conversation answering you.
+  protected — on Linux this also keeps it from ever matching its own
+  terminal window by name, which would otherwise happen: Omarchy tags every
+  agent-terminal window with a shared class but leaves the underlying
+  terminal program's name in `initialTitle`, so asking to focus or close
+  "foot" (or whatever terminal you run Eunoia in) could otherwise hit the
+  session answering you first.
 - **Closing is graceful first.** The app is asked to close so it can prompt
   about unsaved work; `force` is a separate, explicit argument.
 
@@ -115,7 +126,46 @@ Would close 1 process(es):
   close Notepad.exe pid 12056  "api keys.txt - Notepad"
 ```
 
+On Linux the same preview resolves against `hyprctl clients`:
+
+```
+◆ eunoia wants to close_app
+
+Would close 1 window(s):
+  close code pid 33524  "eunoia - Visual Studio Code"
+```
+
 That is the difference between approving a word and approving a consequence.
+
+### UI automation on Wayland
+
+Wayland's security model deliberately forbids one application from reading or
+driving another's widget tree, so there is no cross-desktop equivalent of
+Windows UI Automation here. What actually works, honestly:
+
+- `ui_inspect` and `ui_read` need the app to expose an AT-SPI accessibility
+  tree — true for most GTK and Qt apps, generally **not** true for Electron
+  apps (Discord, Slack, and similar) unless built with accessibility enabled.
+  Asking on an app that doesn't expose one returns a plain "not accessible"
+  result rather than a silent empty list.
+- `ui_type` sets a named control's text directly when AT-SPI can see it
+  (precise, no keystrokes involved); otherwise it falls back to `wtype`,
+  which sends keystrokes to whatever currently holds focus in the window —
+  there is no per-control targeting in that fallback.
+- `ui_click` needs either AT-SPI's Action interface or `ydotool` clicking at
+  a resolved coordinate. `ydotool` needs a one-time privileged setup (a udev
+  rule, `input` group membership, a running daemon) that Eunoia does not
+  perform for you — without it, clicking a control that isn't AT-SPI-exposed
+  is refused rather than faked.
+
+Everything here degrades to a specific, honest `ok=false` message naming what
+is missing (a tool to install, or the app's own lack of accessibility
+support) rather than pretending to succeed.
+
+On Omarchy, `set_volume`/`set_brightness`/`take_screenshot` prefer the
+matching `omarchy-*` script when present (better multi-sink and multi-monitor
+handling) and fall back to the portable `wpctl`/`brightnessctl`/`grim`
+primitive on any other Hyprland setup.
 
 ### Commands
 
@@ -432,6 +482,20 @@ pip install -e .
 aicli setup          # creates the aicli-* profiles in Ollama
 aicli models         # verify
 ```
+
+On Linux, create the venv with `--system-site-packages` using your **system**
+Python (not a pyenv/mise/asdf-managed one) so it can import `gi`/AT-SPI for
+`ui_inspect`/`ui_read`/precise `ui_type`/`ui_click`:
+
+```bash
+sudo pacman -S python-gobject at-spi2-core   # or your distro's equivalents
+/usr/bin/python3 -m venv --system-site-packages .venv
+.venv/bin/pip install -e .
+```
+
+If `python3 -m venv` picks up a version manager's Python instead of the
+system one, `import gi` will fail even with the system packages installed —
+call the system interpreter by its full path (`/usr/bin/python3`) to be sure.
 
 ### Running `eunoia` from anywhere
 

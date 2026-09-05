@@ -1,13 +1,28 @@
 """Tool registry."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
-from . import apps, desktop, fs, git, graph, shell, web
+from . import fs, git, graph, shell, web
 from .base import Tool, ToolResult
 
+# Desktop automation is platform-specific: Windows drives it through pywin32/
+# pywinauto, everything else through Hyprland/hyprctl + AT-SPI. Both families
+# expose the same tool names (list_apps, open_app, ui_type, ...), so nothing
+# above this module - agent.py, app.py, the approval flow - needs to know
+# which platform it is on; they only ever go through this registry by name.
+if sys.platform == "win32":
+    from . import apps, desktop
+    _platform_tools: tuple = (*apps.TOOLS, *desktop.TOOLS)
+else:
+    from . import apps_linux as apps
+    from . import desktop_linux as desktop
+    from . import system_linux
+    _platform_tools = (*apps.TOOLS, *desktop.TOOLS, *system_linux.TOOLS)
+
 REGISTRY: dict[str, Tool] = {
-    t.name: t for t in (*fs.TOOLS, *shell.TOOLS, *git.TOOLS, *graph.TOOLS, *apps.TOOLS, *web.TOOLS, *desktop.TOOLS)
+    t.name: t for t in (*fs.TOOLS, *shell.TOOLS, *git.TOOLS, *graph.TOOLS, *_platform_tools, *web.TOOLS)
 }
 
 NAMES: set[str] = set(REGISTRY)
